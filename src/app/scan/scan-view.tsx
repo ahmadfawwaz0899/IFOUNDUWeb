@@ -1,20 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { compressImage, PENDING_PHOTO_KEY } from "@/lib/image";
-import {
-  Camera,
-  CameraOff,
-  ImageUp,
-  Loader2,
-  RotateCcw,
-  Search,
-  Sparkles,
-  HandHeart,
-} from "lucide-react";
+import { blobToDataUrl, compressImage, PENDING_PHOTO_KEY } from "@/lib/image";
+import { Camera, CameraOff, ImageUp, Loader2, RotateCcw, Search, HandHeart } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { PhotoMatches } from "./photo-matches";
 
 type Step = "starting" | "camera" | "no-camera" | "captured" | "chosen";
 type Intent = "found" | "lost";
@@ -109,14 +100,7 @@ export function ScanView() {
     if (value === "found" && photo) {
       // Hand a shrunk copy of the photo to the report form (kept only in this browser tab).
       try {
-        const small = await compressImage(photo);
-        const dataUrl = await new Promise<string>((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(reader.result as string);
-          reader.onerror = reject;
-          reader.readAsDataURL(small);
-        });
-        sessionStorage.setItem(PENDING_PHOTO_KEY, dataUrl);
+        sessionStorage.setItem(PENDING_PHOTO_KEY, await blobToDataUrl(await compressImage(photo)));
       } catch {
         // Photo too large or storage blocked: the form will ask for a photo again.
       }
@@ -256,30 +240,8 @@ export function ScanView() {
         </section>
       )}
 
-      {step === "chosen" && intent && (
-        <section className="flex flex-col gap-3 rounded-2xl border bg-card p-4" aria-live="polite">
-          <div className="flex items-center gap-2">
-            <Sparkles className="size-5 text-primary" aria-hidden="true" />
-            <h2 className="font-semibold">
-              {intent === "found" ? "Next: report this item" : "Next: find a match"}
-            </h2>
-          </div>
-          <p className="text-sm text-muted-foreground">
-            {intent === "found"
-              ? "Soon, AI will read this photo and fill in the item details for you. Then you'll add where and when you found it, and questions only the real owner can answer."
-              : "Soon, AI will compare this photo with every found item and show the closest matches."}
-          </p>
-          <div className="flex flex-wrap gap-2">
-            {intent === "lost" && (
-              <Button className="h-11 px-4" nativeButton={false} render={<Link href="/search" />}>
-                <Search /> Search by keyword
-              </Button>
-            )}
-            <Button variant="outline" className="h-11 px-4" onClick={retake}>
-              <RotateCcw /> Scan another item
-            </Button>
-          </div>
-        </section>
+      {step === "chosen" && intent === "lost" && photo && (
+        <PhotoMatches photo={photo} onRetake={retake} />
       )}
     </div>
   );

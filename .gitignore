@@ -40,3 +40,9 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# accuracy test photos and results (stay on your computer)
+/eval/found/
+/eval/owner/
+/eval/results/
+/eval/.cache/

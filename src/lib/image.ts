@@ -30,5 +30,19 @@ export async function compressImage(source: Blob | string, maxSize = 1280): Prom
   }
 }
 
+export function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as string);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
+}
+
+/** Small copy of a photo for the AI (about 1024px, well under upload limits). */
+export async function photoForAi(source: Blob | string) {
+  return blobToDataUrl(await compressImage(source, 1024));
+}
+
 /** Photo handed from the Scan page to the report form (kept only for this browser tab). */
 export const PENDING_PHOTO_KEY = "ifoundu:pending-photo";

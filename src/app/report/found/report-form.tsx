@@ -1,17 +1,58 @@
 "use client";
 
 import { startTransition, useActionState, useEffect, useRef, useState } from "react";
-import { Camera, ImagePlus, Loader2, Plus, ShieldAlert, X } from "lucide-react";
+import { Camera, ImagePlus, Loader2, Plus, ShieldAlert, Sparkles, X } from "lucide-react";
+import { autofillFromPhoto } from "@/app/ai/actions";
 import { createFoundItem, type ReportState } from "@/app/items/actions";
 import { Field, FormMessage, PhoneField } from "@/components/form-ui";
 import { Button } from "@/components/ui/button";
 import { categories } from "@/lib/categories";
-import { compressImage, PENDING_PHOTO_KEY } from "@/lib/image";
+import { compressImage, PENDING_PHOTO_KEY, photoForAi } from "@/lib/image";
 import { PHOTO_BUCKET } from "@/lib/items";
 import { createClient } from "@/lib/supabase/client";
 import { cn } from "@/lib/utils";
 
 const MAX_QUESTIONS = 3;
+
+type AiState =
+  | { status: "idle" }
+  | { status: "loading" }
+  | { status: "done" }
+  | { status: "error"; message: string };
+
+function AiStatus({ ai, onRetry }: { ai: AiState; onRetry: () => void }) {
+  if (ai.status === "idle") return null;
+  return (
+    <p
+      role="status"
+      aria-live="polite"
+      className={cn(
+        "flex items-center gap-2 rounded-xl px-3 py-2.5 text-sm",
+        ai.status === "error" ? "bg-muted text-muted-foreground" : "bg-secondary text-secondary-foreground"
+      )}
+    >
+      {ai.status === "loading" ? (
+        <Loader2 className="size-4 shrink-0 animate-spin" aria-hidden="true" />
+      ) : (
+        <Sparkles className="size-4 shrink-0" aria-hidden="true" />
+      )}
+      <span className="flex-1">
+        {ai.status === "loading" && "AI is reading your photo…"}
+        {ai.status === "done" && "Filled in by AI. Please check and edit anything that's wrong."}
+        {ai.status === "error" && `${ai.message} You can fill in the details yourself.`}
+      </span>
+      {ai.status === "error" && (
+        <button
+          type="button"
+          onClick={onRetry}
+          className="min-h-9 shrink-0 rounded-lg px-2 font-semibold text-primary outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+        >
+          Try again
+        </button>
+      )}
+    </p>
+  );
+}
 
 /** Current local date-time in the format a datetime-local input expects. */
 function localNow() {
@@ -29,6 +70,47 @@ export function ReportForm({ userId, savedPhone }: { userId: string; savedPhone:
   const nextKey = useRef(1);
   const fileRef = useRef<HTMLInputElement>(null);
   const whenRef = useRef<HTMLInputElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
+  const [ai, setAi] = useState<AiState>({ status: "idle" });
+  const aiRun = useRef(0); // ignores answers for a photo that has since been replaced
+
+  /** Ask the AI to describe the photo, then fill in any fields the user hasn't typed yet. */
+  async function runAi(dataUrl: string) {
+    const run = ++aiRun.current;
+    setAi({ status: "loading" });
+    try {
+      const res = await autofillFromPhoto(await photoForAi(dataUrl));
+      if (run !== aiRun.current) return;
+      if (!res.ok) {
+        setAi({ status: "error", message: res.error });
+        return;
+      }
+      const d = res.data;
+      const form = formRef.current;
+      if (form) {
+        const fill = (el: Element | null | undefined, value: string) => {
+          if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
+            if (!el.value.trim()) el.value = value;
+          }
+        };
+        fill(form.querySelector("#title"), d.title);
+        fill(form.querySelector("#description"), d.description);
+        fill(form.querySelector('input[name="question"]'), d.suggested_question);
+        const cat = form.querySelector<HTMLInputElement>(`input[name="category"][value="${d.category}"]`);
+        if (cat) cat.checked = true;
+        const sensitive = form.querySelector<HTMLInputElement>('input[name="isSensitive"]');
+        if (sensitive && d.is_sensitive) sensitive.checked = true;
+      }
+      setAi({ status: "done" });
+    } catch {
+      if (run === aiRun.current) setAi({ status: "error", message: "Couldn't read the photo." });
+    }
+  }
+
+  function applyPhoto(dataUrl: string) {
+    setPhoto(dataUrl);
+    runAi(dataUrl);
+  }
 
   // Fill in "now" using the phone's own clock and time zone.
   useEffect(() => {
@@ -45,11 +127,13 @@ export function ReportForm({ userId, savedPhone }: { userId: string; savedPhone:
       if (pending) {
         sessionStorage.removeItem(PENDING_PHOTO_KEY);
         // eslint-disable-next-line react-hooks/set-state-in-effect -- reading browser storage once on load
-        setPhoto(pending);
+        applyPhoto(pending);
       }
     } catch {
       // Storage blocked (private mode): the user can still pick a photo below.
     }
+    // Run once on load only; re-running would start a second AI request for the same photo.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   function onFileChosen(e: React.ChangeEvent<HTMLInputElement>) {
@@ -61,7 +145,7 @@ export function ReportForm({ userId, savedPhone }: { userId: string; savedPhone:
       return;
     }
     const reader = new FileReader();
-    reader.onload = () => setPhoto(reader.result as string);
+    reader.onload = () => applyPhoto(reader.result as string);
     reader.readAsDataURL(file);
     setLocalError(null);
   }
@@ -103,7 +187,7 @@ export function ReportForm({ userId, savedPhone }: { userId: string; savedPhone:
   const busy = uploading || saving;
 
   return (
-    <form onSubmit={onSubmit} className="flex flex-col gap-6">
+    <form ref={formRef} onSubmit={onSubmit} className="flex flex-col gap-6">
       {/* 1. Photo */}
       <fieldset className="flex flex-col gap-2">
         <legend className="mb-2 text-sm font-semibold">Photo</legend>
@@ -141,6 +225,7 @@ export function ReportForm({ userId, savedPhone }: { userId: string; savedPhone:
           aria-hidden="true"
           onChange={onFileChosen}
         />
+        {photo && <AiStatus ai={ai} onRetry={() => runAi(photo)} />}
       </fieldset>
 
       {/* 2. What is it */}
